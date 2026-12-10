@@ -758,12 +758,14 @@ async function pushNow(){
 
 async function signIn(){
   const p=new firebase.auth.GoogleAuthProvider();
-  const standalone=navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  p.setCustomParameters({prompt:'select_account'});
+  // ใช้ popup ทุกที่ (รวมแอปบนหน้าจอ iPhone): แบบ redirect ล็อกอินไม่ติดบน iOS เพราะ Safari แยกที่เก็บข้อมูลข้ามโดเมน
+  const iOS=/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
   try{
-    if(standalone) await FB.auth.signInWithRedirect(p);   // แอปบนหน้าจอมือถือเปิด popup ไม่ได้
-    else { await FB.auth.signInWithPopup(p); closeAcct(); toast('☁️ เข้าสู่ระบบแล้ว ข้อมูลจะซิงก์ทุกเครื่อง'); }
+    await FB.auth.signInWithPopup(p); closeAcct(); toast('☁️ เข้าสู่ระบบแล้ว ข้อมูลจะซิงก์ทุกเครื่อง');
   }catch(e){
-    if(e.code==='auth/popup-blocked') return FB.auth.signInWithRedirect(p);
+    if(e.code==='auth/popup-blocked' && !iOS) return FB.auth.signInWithRedirect(p);
+    if(e.code==='auth/popup-blocked'){ toast('เบราว์เซอร์บล็อกหน้าต่างล็อกอิน ลองกดอีกครั้ง'); return; }
     if(e.code!=='auth/popup-closed-by-user' && e.code!=='auth/cancelled-popup-request'){ console.error(e); toast('เข้าสู่ระบบไม่สำเร็จ: '+e.code); }
   }
 }
