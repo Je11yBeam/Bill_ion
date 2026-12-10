@@ -184,7 +184,7 @@
     <label class="slipdrop" id="slipdrop">
       <input type="file" id="slipfile" accept="image/*" hidden>
       <img id="slipimg" alt="">
-      <div><b>🧾 อ่านจากสลิป</b><small id="slipmsg">แตะเพื่อเลือกรูปสลิป ลากมาวาง หรือกด Ctrl+V · +5 XP</small>
+      <div><b>🧾 อ่านจากสลิป</b><small id="slipmsg"></small>
         <div class="bar sliprog" id="sliprog"><div style="width:0%"></div></div></div>
     </label>
     <div class="toggle">
@@ -254,6 +254,10 @@
 
 <script src="firebase-config.js"></script>
 <script>
+const SLIP_HINT = matchMedia('(pointer:coarse)').matches
+  ? 'แตะเพื่อถ่ายหรือเลือกรูปสลิปจากอัลบั้ม · +5 XP'
+  : 'คลิกเพื่อเลือกรูปสลิป ลากมาวาง หรือกด Ctrl+V · +5 XP';
+document.addEventListener('DOMContentLoaded',()=>{ const m=document.getElementById('slipmsg'); if(m&&!m.textContent) m.textContent=SLIP_HINT; });
 // ---------- Data ----------
 const CATS = {
   exp: [
@@ -444,7 +448,7 @@ function addTx(){
   S.coins+=1;
   updateStreak(tx.addedOn);
   gainXP(tx.slip?15:10);
-  if(tx.slip){ slipRef=null; $('slipdrop').classList.remove('has'); slipStatus('แตะเพื่อเลือกรูปสลิป ลากมาวาง หรือกด Ctrl+V · +5 XP',0); }
+  if(tx.slip){ slipRef=null; $('slipdrop').classList.remove('has'); slipStatus(SLIP_HINT,0); }
   checkQuests(); checkBadges();
   petJump();
   $('amount').value=''; $('note').value='';
