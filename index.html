@@ -129,6 +129,14 @@
   .slipdrop.busy{pointer-events:none;opacity:.85}
   .flash{animation:flash 1s ease}
   @keyframes flash{30%{box-shadow:0 0 0 4px var(--purple)}}
+  .acct{border:none;font:inherit;color:var(--ink);cursor:pointer}
+  .acct img{width:24px;height:24px;border-radius:50%;object-fit:cover}
+  .acct:hover{background:var(--hi)}
+  .who{display:flex;gap:12px;align-items:center;background:var(--panel2);border-radius:14px;padding:12px;margin-bottom:12px}
+  .who img{width:48px;height:48px;border-radius:50%}
+  .who small{display:block;color:var(--muted);font-size:12px;word-break:break-all}
+  .gbtn{display:flex;align-items:center;justify-content:center;gap:10px;background:#fff;color:#3c4043;box-shadow:0 5px 0 var(--deep);border:2px solid var(--deep)}
+  .gbtn:active{box-shadow:0 1px 0 var(--deep)}
   .linkbtn{background:none;border:none;color:var(--muted);font:inherit;font-size:13px;cursor:pointer;text-decoration:underline}
 </style>
 </head>
@@ -146,6 +154,7 @@
       <div class="bar"><div class="xpfill" id="xpbar" style="width:0%"></div></div>
     </div>
     <div class="stats">
+      <button class="pill acct" id="acct" onclick="openAcct()">👤 บัญชี</button>
       <div class="pill" title="จำนวนวันติดต่อกันที่บันทึก">🔥 <span id="streak">0</span> วัน</div>
       <div class="pill" title="เหรียญรางวัล">🪙 <span id="coins">0</span></div>
     </div>
@@ -227,6 +236,10 @@
 
 <div class="toast" id="toast"></div>
 
+<div class="modal" id="acctModal" onclick="if(event.target===this)closeAcct()">
+  <div class="card" id="acctBody"></div>
+</div>
+
 <div class="modal" id="budgetModal">
   <div class="card">
     <h2>🛡️ ตั้งงบรายจ่ายต่อเดือน</h2>
@@ -239,6 +252,7 @@
   </div>
 </div>
 
+<script src="firebase-config.js"></script>
 <script>
 // ---------- Data ----------
 const CATS = {
@@ -278,11 +292,15 @@ const KEY='billion-save-v1';
 let S = load();
 let type='exp', cat='food';
 
+function fresh(){
+  return {tx:[],xp:0,level:1,coins:0,streak:0,bestStreak:0,lastDay:null,budget:0,badges:[],quests:{},shieldWins:0,checkedMonths:[],deleted:[],epoch:0,updatedAt:0};
+}
 function load(){
   try{ const d=JSON.parse(localStorage.getItem(KEY)); if(d) return d; }catch(e){}
-  return {tx:[],xp:0,level:1,coins:0,streak:0,bestStreak:0,lastDay:null,budget:0,badges:[],quests:{},shieldWins:0,checkedMonths:[]};
+  return fresh();
 }
-function save(){ try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e){} }
+function saveLocal(){ try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e){} }
+function save(){ S.updatedAt=Date.now(); saveLocal(); if(typeof cloudPush==='function') cloudPush(); }
 
 // ---------- Helpers ----------
 const $=id=>document.getElementById(id);
@@ -433,7 +451,7 @@ function addTx(){
   save(); render();
 }
 function delTx(id){
-  S.tx=S.tx.filter(t=>t.id!==id); save(); render();
+  S.tx=S.tx.filter(t=>t.id!==id); S.deleted=(S.deleted||[]).concat(String(id)); save(); render();
 }
 
 // ---------- UI ----------
@@ -519,7 +537,7 @@ function saveBudget(){
   if(v>0){ S.budget=v; checkBadges(); save(); render(); closeBudget(); }
 }
 function resetAll(){
-  if(confirm('ล้างข้อมูลทั้งหมด รวมเลเวลและเหรียญ? ย้อนกลับไม่ได้นะ')){ try{localStorage.removeItem(KEY);}catch(e){} S=load(); S={tx:[],xp:0,level:1,coins:0,streak:0,bestStreak:0,lastDay:null,budget:0,badges:[],quests:{},shieldWins:0,checkedMonths:[]}; render(); }
+  if(confirm('ล้างข้อมูลทั้งหมด รวมเลเวลและเหรียญ? ย้อนกลับไม่ได้นะ')){ const owner=S.owner; S=fresh(); S.owner=owner; S.epoch=Date.now(); save(); render(); }
 }
 
 $('pet').onclick=()=>{ petJump(); beep([[660,0,.08],[880,.06,.08]]); $('speech').textContent=speech(monthStats()); };
@@ -666,6 +684,129 @@ document.addEventListener('paste',e=>{
 
 
 
-setType('exp'); checkMonthEnd(); save(); render();
+// ---------- บัญชีผู้ใช้ + ซิงก์ข้อมูล (Firebase) ----------
+const FB_VER='10.14.1';
+const CLIENT=Math.random().toString(36).slice(2);
+let FB=null, USER=null, unsub=null, pushT=null, syncState='off';
+
+// รวมข้อมูล 2 เครื่องเข้าด้วยกัน: รายการรวมกัน (ยกเว้นที่ลบแล้ว) ความคืบหน้าเอาฝั่งที่สูงกว่า
+function mergeState(a,b){
+  if(!b) return a; if(!a) return b;
+  if((a.epoch||0)!==(b.epoch||0)) return JSON.parse(JSON.stringify((a.epoch||0)>(b.epoch||0)?a:b)); // มีการล้างข้อมูล
+  const del=new Set([...(a.deleted||[]),...(b.deleted||[])].map(String));
+  const m=new Map(); for(const t of [...(b.tx||[]),...(a.tx||[])]) m.set(String(t.id),t);
+  const newer=(a.updatedAt||0)>=(b.updatedAt||0)?a:b;
+  const prog=s=>(s.level||1)*1e6+(s.xp||0), hi=prog(a)>=prog(b)?a:b;
+  const uni=(x,y)=>[...new Set([...(x||[]),...(y||[])])];
+  const quests={...(b.quests||{})}; for(const k in (a.quests||{})) quests[k]=uni(quests[k],a.quests[k]);
+  return {...newer,
+    tx:[...m.values()].filter(t=>!del.has(String(t.id))), deleted:[...del].slice(-1000),
+    level:hi.level, xp:hi.xp,
+    coins:Math.max(a.coins||0,b.coins||0), bestStreak:Math.max(a.bestStreak||0,b.bestStreak||0),
+    shieldWins:Math.max(a.shieldWins||0,b.shieldWins||0),
+    badges:uni(a.badges,b.badges), checkedMonths:uni(a.checkedMonths,b.checkedMonths), quests,
+    updatedAt:Math.max(a.updatedAt||0,b.updatedAt||0)};
+}
+
+function setSync(st){ syncState=st; renderAcct(); }
+function userRef(){ return FB.db.collection('users').doc(USER.uid); }
+
+async function initCloud(){
+  renderAcct();
+  if(!window.FIREBASE_CONFIG) return;
+  try{
+    for(const m of ['app','auth','firestore'])
+      await loadScript(`https://www.gstatic.com/firebasejs/${FB_VER}/firebase-${m}-compat.js`);
+    firebase.initializeApp(window.FIREBASE_CONFIG);
+    FB={auth:firebase.auth(), db:firebase.firestore()};
+    FB.auth.onAuthStateChanged(onUser);
+  }catch(e){ console.error(e); setSync('err'); }
+}
+
+async function onUser(u){
+  if(unsub){ unsub(); unsub=null; }
+  USER=u;
+  if(!u){ setSync('off'); return; }
+  setSync('sync');
+  try{
+    const snap=await userRef().get();
+    const remote=snap.exists?JSON.parse(snap.data().state):null;
+    if(S.owner && S.owner!==u.uid) S=remote||fresh();      // เครื่องนี้เคยเป็นของบัญชีอื่น → ไม่เอามารวม
+    else S=mergeState(S,remote);                            // เล่นแบบไม่ล็อกอินมาก่อน → ย้ายเข้าบัญชี
+    S.owner=u.uid; saveLocal(); checkBadges(); render();
+    await pushNow();
+    unsub=userRef().onSnapshot(doc=>{                       // รับข้อมูลจากเครื่องอื่นแบบเรียลไทม์
+      if(!doc.exists || doc.metadata.hasPendingWrites) return;
+      const d=doc.data(); if(d.client===CLIENT) return;
+      S=mergeState(S,JSON.parse(d.state)); S.owner=u.uid; saveLocal(); render(); setSync('ok');
+    });
+  }catch(e){ console.error(e); setSync('err'); }
+}
+
+function cloudPush(){ if(!USER) return; clearTimeout(pushT); setSync('sync'); pushT=setTimeout(pushNow,1200); }
+async function pushNow(){
+  if(!USER) return; clearTimeout(pushT);
+  try{
+    await userRef().set({state:JSON.stringify(S), client:CLIENT, updatedAt:firebase.firestore.FieldValue.serverTimestamp()});
+    setSync('ok');
+  }catch(e){ console.error(e); setSync('err'); }
+}
+
+async function signIn(){
+  const p=new firebase.auth.GoogleAuthProvider();
+  const standalone=navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  try{
+    if(standalone) await FB.auth.signInWithRedirect(p);   // แอปบนหน้าจอมือถือเปิด popup ไม่ได้
+    else { await FB.auth.signInWithPopup(p); closeAcct(); toast('☁️ เข้าสู่ระบบแล้ว ข้อมูลจะซิงก์ทุกเครื่อง'); }
+  }catch(e){
+    if(e.code==='auth/popup-blocked') return FB.auth.signInWithRedirect(p);
+    if(e.code!=='auth/popup-closed-by-user' && e.code!=='auth/cancelled-popup-request'){ console.error(e); toast('เข้าสู่ระบบไม่สำเร็จ: '+e.code); }
+  }
+}
+async function signOut(){
+  if(!confirm('ออกจากระบบ? ข้อมูลยังอยู่บนคลาวด์ ล็อกอินใหม่เมื่อไรก็กลับมา')) return;
+  await pushNow();
+  await FB.auth.signOut();
+  S=fresh(); saveLocal(); render(); closeAcct();                // ล้างข้อมูลในเครื่อง กันคนอื่นเห็น
+  toast('👋 ออกจากระบบแล้ว');
+}
+
+function renderAcct(){
+  const b=$('acct'); if(!b) return;
+  const icon={sync:'🔄',ok:'☁️',err:'⚠️',off:''}[syncState]||'';
+  if(USER){
+    const name=(USER.displayName||USER.email||'ฉัน').split(' ')[0];
+    b.innerHTML=(USER.photoURL?`<img src="${USER.photoURL}" alt="" referrerpolicy="no-referrer">`:'👤')+` ${escapeHtml(name)} ${icon}`;
+    b.title={sync:'กำลังซิงก์…',ok:'ซิงก์แล้ว',err:'ซิงก์ไม่สำเร็จ'}[syncState]||'';
+  }else{
+    b.innerHTML='👤 เข้าสู่ระบบ'+(syncState==='err'?' ⚠️':'');
+    b.title='ล็อกอินเพื่อเก็บข้อมูลบนคลาวด์และใช้ได้หลายเครื่อง';
+  }
+  if($('acctModal').classList.contains('show')) fillAcct();
+}
+function fillAcct(){
+  const el=$('acctBody');
+  if(!window.FIREBASE_CONFIG){
+    el.innerHTML=`<h2>👤 บัญชีผู้ใช้</h2><p class="muted" style="margin-bottom:12px">ยังไม่ได้เชื่อมระบบบัญชี (ต้องใส่ค่า Firebase ใน <b>firebase-config.js</b>) ตอนนี้ข้อมูลเก็บในเครื่องนี้เท่านั้น</p><button class="btn ghost" onclick="closeAcct()">ปิด</button>`;
+  }else if(!FB){
+    el.innerHTML=`<h2>👤 บัญชีผู้ใช้</h2><p class="muted" style="margin-bottom:12px">${syncState==='err'?'เชื่อมต่อระบบบัญชีไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่':'กำลังโหลด…'}</p><button class="btn ghost" onclick="closeAcct()">ปิด</button>`;
+  }else if(!USER){
+    el.innerHTML=`<h2>☁️ เข้าสู่ระบบ</h2>
+      <p class="muted" style="margin-bottom:14px">เก็บเลเวล สัตว์เลี้ยง และรายการทั้งหมดไว้บนคลาวด์ เปิดจากคอมหรือมือถือก็เห็นข้อมูลเดียวกัน ข้อมูลที่เล่นอยู่ในเครื่องนี้จะถูกย้ายเข้าบัญชีให้</p>
+      <button class="btn gbtn" onclick="signIn()"><svg width="20" height="20" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.2-.1-2.3-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.2-.1-2.3-.4-3.5z"/></svg>เข้าสู่ระบบด้วย Google</button>
+      <div class="row"><button class="btn ghost" onclick="closeAcct()">ไว้ทีหลัง</button></div>`;
+  }else{
+    const st={sync:'🔄 กำลังซิงก์…',ok:'☁️ ซิงก์ข้อมูลแล้ว',err:'⚠️ ซิงก์ไม่สำเร็จ ลองกดซิงก์อีกครั้ง'}[syncState]||'';
+    el.innerHTML=`<h2>👤 บัญชีของฉัน</h2>
+      <div class="who">${USER.photoURL?`<img src="${USER.photoURL}" alt="" referrerpolicy="no-referrer">`:'<span style="font-size:40px">👤</span>'}
+        <div><b>${escapeHtml(USER.displayName||'ผู้เล่น')}</b><small>${escapeHtml(USER.email||'')}</small><small>${st}</small></div></div>
+      <div class="row"><button class="btn ghost" onclick="pushNow()">🔄 ซิงก์ตอนนี้</button><button class="btn ghost" onclick="signOut()">ออกจากระบบ</button></div>
+      <div class="row"><button class="btn" onclick="closeAcct()">ปิด</button></div>`;
+  }
+}
+function openAcct(){ fillAcct(); $('acctModal').classList.add('show'); }
+function closeAcct(){ $('acctModal').classList.remove('show'); }
+
+setType('exp'); checkMonthEnd(); saveLocal(); render(); initCloud();
 </script>
 </body>
