@@ -1,4 +1,6 @@
-# 💸 Bill-ion
+<p align="center"><img src="icon.svg" width="120" alt="Bill-ion logo"></p>
+
+# Bill-ion
 
 เกมบันทึกรายรับรายจ่ายในเบราว์เซอร์ ยิ่งจดเงินสม่ำเสมอ ยิ่งเลเวลอัป!
 

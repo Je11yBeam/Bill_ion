@@ -4,6 +4,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Bill-ion · เกมรายรับรายจ่าย</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#ff5fa2">
+<meta name="apple-mobile-web-app-title" content="Bill-ion">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Mitr:wght@300;400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -25,7 +30,8 @@
 
   /* HUD */
   .hud{display:flex;flex-wrap:wrap;align-items:center;gap:16px;justify-content:space-between}
-  .logo{font-size:26px;font-weight:600;letter-spacing:.5px}
+  .logo{font-size:26px;font-weight:600;letter-spacing:.5px;display:flex;align-items:center;gap:10px}
+  .logo img{width:44px;height:44px;filter:drop-shadow(0 3px 0 var(--deep))}
   .logo span{color:var(--purple)}
   .stats{display:flex;gap:10px;flex-wrap:wrap}
   .pill{background:var(--panel2);padding:8px 14px;border-radius:999px;font-weight:500;display:flex;gap:6px;align-items:center}
@@ -131,7 +137,7 @@
 
   <!-- HUD -->
   <div class="card full hud">
-    <div class="logo">💸 Bill<span>-ion</span></div>
+    <div class="logo"><img src="icon.svg" alt=""><div>Bill<span>-ion</span></div></div>
     <div class="xpbox">
       <div style="display:flex;justify-content:space-between;font-size:14px;margin-bottom:4px">
         <span>เลเวล <b id="lv">1</b> · <span id="title">มือใหม่หัดออม</span></span>
